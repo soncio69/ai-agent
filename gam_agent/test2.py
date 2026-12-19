@@ -8,14 +8,29 @@ from gam_agent.types import Message
 
 load_dotenv()
 
-# Il prefisso "openai/" dice a LiteLLM di usare il protocollo OpenAI-compatible
-# e di passare al proxy il nome del modello INTATTO (senza strip del prefisso).
-# Il prefisso "hosted_vllm/", invece, viene rimosso da LiteLLM e il gateway
-# non riconoscerbbe il modello.
-# api_base richiede il suffisso "/v1" per l'endpoint OpenAI-compatible.
+# Configurazione letta interamente dal .env (nome variabili senza riferimenti
+# a specifici ambienti). Due esempi di configurazione:
+#
+#   Gateway LiteLLM remoto (protocollo OpenAI-compatible):
+#     LLM_API_BASE_URL=http://<host>:4000/v1
+#     LLM_MODEL_NAME=hosted_vllm/<model>
+#     LLM_API_KEY=sk-...
+#
+#   Ollama locale:
+#     LLM_API_BASE_URL=http://localhost:11434
+#     LLM_MODEL_NAME=ollama_chat/<model>
+#     LLM_API_KEY=ollama
+
+model_name = os.getenv("LLM_MODEL_NAME")
+api_base = os.getenv("LLM_API_BASE_URL")
+
+# Il gateway LiteLLM (prefisso hosted_vllm/) richiede il wrap openai/ e /v1;
+# per Ollama (prefisso ollama_chat/) LiteLLM gestisce già il provider.
+model = f"openai/{model_name}" if model_name.startswith("hosted_vllm/") else model_name
+
 client = LlmClient(
-    model=f"openai/{os.getenv('LLM_MODEL_NAME')}",
-    api_base=f"{os.getenv('LLM_API_BASE_URL')}/v1",
+    model=model,
+    api_base=api_base,
     api_key=os.getenv("LLM_API_KEY"),
     timeout=float(os.getenv("LLM_TIMEOUT", 120)),
     max_tokens=int(os.getenv("LLM_MAX_TOKENS", 8192)),
