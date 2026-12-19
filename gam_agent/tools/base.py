@@ -17,8 +17,8 @@ import inspect
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict
 
-from tools.helpers import format_tool_definition, function_to_input_schema
-from context import ExecutionContext
+from .helpers import format_tool_definition, function_to_input_schema
+from ..context import ExecutionContext
 
 
 class BaseTool(ABC):

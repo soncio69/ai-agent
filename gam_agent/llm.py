@@ -8,8 +8,8 @@ from typing import Any, Dict, List, Optional, Type, Union
 from litellm import acompletion
 from pydantic import BaseModel, Field
 
-from types import ContentItem, Message, ToolCall, ToolResult
-from tools.base import BaseTool
+from .types import ContentItem, Message, ToolCall, ToolResult
+from .tools.base import BaseTool
 
 """
 Serve come area di passaggio tra quanto presente in ExecutionContext e quanto viene passato all'llm

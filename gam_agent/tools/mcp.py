@@ -3,8 +3,8 @@ from contextlib import asynccontextmanager
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tools.base import BaseTool, FunctionTool
-from helpers import format_tool_definition
+from .base import BaseTool, FunctionTool
+from .helpers import format_tool_definition
 
 
 def _extract_text_content(result) -> str:
