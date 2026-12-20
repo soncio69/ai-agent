@@ -15,13 +15,20 @@ class SentimentAnalysis(BaseModel):
     confidence: float
     key_phrases: List[str]
 
+model_name = os.getenv("LLM_MODEL_NAME")
+api_base = os.getenv("LLM_API_BASE_URL")
+
+# Il gateway LiteLLM (prefisso hosted_vllm/) richiede il wrap openai/ e /v1;
+# per Ollama (prefisso ollama_chat/) LiteLLM gestisce già il provider.
+model = f"openai/{model_name}" if model_name.startswith("hosted_vllm/") else model_name
+
 client = LlmClient(
-model=f"openai/{os.getenv('LLM_MODEL_NAME')}",
-api_base=f"{os.getenv('LLM_API_BASE_URL')}/v1",
-api_key=os.getenv("LLM_API_KEY"),
-timeout=float(os.getenv("LLM_TIMEOUT", 120)),
-max_tokens=int(os.getenv("LLM_MAX_TOKENS", 8192)),
-temperature=float(os.getenv("LLM_TEMPERATURE", 0)),
+    model=model,
+    api_base=api_base,
+    api_key=os.getenv("LLM_API_KEY"),
+    timeout=float(os.getenv("LLM_TIMEOUT", 120)),
+    max_tokens=int(os.getenv("LLM_MAX_TOKENS", 8192)),
+    temperature=float(os.getenv("LLM_TEMPERATURE", 0)),
 )
 agent = Agent(
     model=client,
@@ -32,10 +39,9 @@ agent = Agent(
 
 async def main():
 
-    print("cacca")
     result = await agent.run("This product exceeded my expectations! Highly recommend.")
-    print(f"Sentiment: {result.output.sentiment}")      # "positive"
-    print(f"Confidence: {result.output.confidence}")    # 0.92
-    print(f"Key phrases: {result.output.key_phrases}")  # ["exceeded expectations", "highly recommend"]
+    print(f"Sentiment: {result.output.sentiment}")  
+    print(f"Confidence: {result.output.confidence}") 
+    print(f"Key phrases: {result.output.key_phrases}")
 
 asyncio.run(main())
