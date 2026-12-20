@@ -25,7 +25,8 @@ class LlmRequest(BaseModel):
     contents: List[ContentItem] = Field(default_factory=list)
     # Lista dei tools disponibili (come BaseTool)
     tools: List[BaseTool] = Field(default_factory=list)
-    # Controlla come avviene la selezione dei tools da parte dell'llm
+    # Controlla come avviene la selezione dei tools da parte dell'llm 
+    # serve per forzare l'uso dei tool in caso di output strutturato (che richiede l'utilizzo del tool dedicato)
     # "auto" = decide llm
     # "required" = richiede tool use
     tool_choice: Optional[str] = None
