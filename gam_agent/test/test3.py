@@ -1,12 +1,13 @@
 import asyncio
 import os
-from dotenv import load_dotenv
+from typing import List, Literal
 
+from dotenv import load_dotenv
 from pydantic import BaseModel
-from typing import Literal, List
 
 from gam_agent.agent import Agent
 from gam_agent.llm import LlmClient
+
 load_dotenv()
 
 
