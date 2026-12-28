@@ -1,33 +1,27 @@
-"""CH04 snapshot: Basic ReAct agent
-Differences from final version:
-  - __init__: only output_type (callbacks, session, code_execution, sub_agents not present)
-  - run(): session not present, confirmation not present, code_env not present, transfer not present
-  - step(): before_llm_callbacks not present
-  - act(): callbacks not present, confirmation check not present
-  - _setup_tools(): only final_answer (execute_python, transfer, memory not present)
-  - _prepare_llm_request(): sandbox/skills prompt not present
-
-  Classe principale che definsce un Agent
+"""CH05 snapshot: ReAct agent + callbacks
+Changes from CH04:
+  - __init__: before_tool_callbacks, after_tool_callbacks added
+  - act(): callbacks execution logic added
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional, Type
+from typing import Any, Callable, List, Optional, Type
 
 from pydantic import BaseModel
 
-from .llm import LlmClient, LlmRequest, LlmResponse
-from .types import Event, Message, ToolCall, ToolResult
-from .tools.base import BaseTool, FunctionTool
-from .tools.helpers import format_tool_definition
-from .context import AgentResult, ExecutionContext
+from gam_agent.context import AgentResult, ExecutionContext
+from gam_agent.llm import LlmClient, LlmRequest, LlmResponse
+from gam_agent.tools.base import BaseTool, FunctionTool, tool
+from gam_agent.tools.helpers import format_tool_definition
+from gam_agent.types import Event, Message, ToolCall, ToolResult
 
 logger = logging.getLogger(__name__)
 
 
 class Agent:
-    """Tool-calling agent with ReAct loop."""
+    """Tool-calling agent with ReAct loop and callbacks."""
 
     def __init__(
         self,
@@ -38,30 +32,23 @@ class Agent:
         name: str = "agent",
         description: str = "",
         output_type: Optional[Type[BaseModel]] = None,
+        # NEW: CH05 callbacks
+        before_tool_callbacks: list[Callable] | None = None,
+        after_tool_callbacks: list[Callable] | None = None,
     ):
-        # l'istanza di LmmClient per gestire la comununicazione con llm
         self.model = model
-        # il System prompt
         self.instructions = instructions
-        # il numero massimo di step da eseguire
         self.max_steps = max_steps
-        # Il nome dell'agent
         self.name = name
         self.description = description
-        # Se fornito deve essere un Pydantic model che definisce l'output strutturato desiderato
         self.output_type = output_type
-        # viene settato settato dinamicamente se viene settato l'output_type
-        self.output_tool_name: str | None = None  
-
-        # In fase di inizializzazione registra i tools che l'agent potrà utilizzare
+        self.output_tool_name: str | None = None
+        self.before_tool_callbacks = before_tool_callbacks or []
+        self.after_tool_callbacks = after_tool_callbacks or []
         self.tools = self._setup_tools(tools or [])
 
     # ------------------------------------------------------------------ #
     # Core loop
-    # Punto di accesso per l'esecuzione dell'agent:
-    # - riceve la richiesta dell'utente
-    # - gestisce l'esecuzione (Think-Act loop)
-    # - restituisce la risposta all'utente come AgentResult (con risultato e ExecutionContext)
     # ------------------------------------------------------------------ #
 
     async def run(
@@ -74,7 +61,6 @@ class Agent:
         if context is None:
             context = ExecutionContext()
 
-        # crea un Event con user_input e lo aggiunge al context
         if user_input:
             user_event = Event(
                 execution_id=context.execution_id,
@@ -83,11 +69,9 @@ class Agent:
             )
             context.add_event(user_event)
 
-        # Loop di invocazione al metodo step()
         while not context.final_result and context.current_step < self.max_steps:
             await self.step(context, verbose=verbose)
 
-            # Dopo ogni step verifica se l'ultimo evento rappresenta la risposta finale
             if context.events:
                 last_event = context.events[-1]
                 if self._is_final_response(last_event):
@@ -95,23 +79,18 @@ class Agent:
 
         return AgentResult(output=context.final_result, context=context)
 
-    # Gestisce il ciclo Think-Act
     async def step(
         self,
         context: ExecutionContext,
         verbose: bool = False,
     ) -> None:
         """Perform one think-act cycle."""
-
-        # Prepara LlmRequest a partire dal ExecutionContext
         llm_request = self._prepare_llm_request(context)
-        # Riceve la risposta dall'llm
         llm_response = await self.think(llm_request)
 
         if verbose:
             self._log_response(llm_response)
 
-        # wrappa la risposta in un Event che viene inserito nell'ExecutionContext
         response_event = Event(
             execution_id=context.execution_id,
             author=self.name,
@@ -119,30 +98,25 @@ class Agent:
         )
         context.add_event(response_event)
 
-        # Se la risposta contiene tool_call viene invocato act() x eseguire il tool
         tool_calls = [c for c in llm_response.content if isinstance(c, ToolCall)]
         if tool_calls:
             await self.act(context, tool_calls)
 
         context.increment_step()
 
-    # Riceve LlmRequest, la passa ad LlmClient e ritorna la LlmResponse preparata da LlmClient
     async def think(self, llm_request: LlmRequest) -> LlmResponse:
         """Call the LLM to decide the next action."""
         return await self.model.generate(llm_request)
 
-    # Esegue il tool richiesto dall'llm 
     async def act(
         self,
         context: ExecutionContext,
         tool_calls: List[ToolCall],
     ) -> None:
-        """Execute the tools requested by the LLM."""
-        # Effettua il mapping tra i nomi dei tools e le istanze degli stessi x il lookup
+        """Execute the tools requested by the LLM, with callback support."""
         tools_dict = {t.name: t for t in self.tools}
         results = []
 
-        # Per ciascuna tool_call estrae il tool corrispondente, lo esegue e salva il risultato
         for tool_call in tool_calls:
             if tool_call.name not in tools_dict:
                 results.append(ToolResult(
@@ -153,28 +127,53 @@ class Agent:
                 ))
                 continue
 
-            # Fa il lookup del tool a partire dal nome
             tool_obj = tools_dict[tool_call.name]
 
-            # Esegue il tool passando ad ognuno l'ExecutionContext e gli argomenti 
+            # NEW: before_tool callbacks
+            skip = False
+            for cb in self.before_tool_callbacks:
+                cb_result = cb(context, tool_call)
+                if hasattr(cb_result, "__await__"):
+                    cb_result = await cb_result
+                if cb_result is not None:
+                    results.append(ToolResult(
+                        tool_call_id=tool_call.tool_call_id,
+                        name=tool_call.name,
+                        status="success",
+                        content=[cb_result],
+                    ))
+                    skip = True
+                    break
+
+            if skip:
+                continue
+
             try:
                 output = await tool_obj(context, **tool_call.arguments)
-                results.append(ToolResult(
+                tool_result = ToolResult(
                     tool_call_id=tool_call.tool_call_id,
                     name=tool_call.name,
                     status="success",
                     content=[output],
-                ))
+                )
             except Exception as e:
-                # In caso di errore, il risultato riporta l'errore riscontrato x essere ritornato all'agent
-                results.append(ToolResult(
+                tool_result = ToolResult(
                     tool_call_id=tool_call.tool_call_id,
                     name=tool_call.name,
                     status="error",
                     content=[str(e)],
-                ))
+                )
 
-        # Il risultato viene wrappato in un Event che viene aggiunto all'ExecutionContext
+            # NEW: after_tool callbacks
+            for cb in self.after_tool_callbacks:
+                cb_result = cb(context, tool_result)
+                if hasattr(cb_result, "__await__"):
+                    cb_result = await cb_result
+                if cb_result is not None:
+                    tool_result = cb_result
+
+            results.append(tool_result)
+
         if results:
             tool_event = Event(
                 execution_id=context.execution_id,
@@ -187,9 +186,6 @@ class Agent:
     # Internal methods
     # ------------------------------------------------------------------ #
 
-    # Estrae le informazioni dall'ExecutionContext e crea LlmRequest
-    # Questo rappresenta in punto in cui può avvenire il ContextEngieering:
-    #
     def _prepare_llm_request(self, context: ExecutionContext) -> LlmRequest:
         """Build an LlmRequest from the current context."""
         flat_contents = []
@@ -200,7 +196,6 @@ class Agent:
         if self.instructions:
             instructions.append(self.instructions)
 
-        # Setta il parametro tool_choice in caso venga richiesto l'output strutturato
         if self.output_tool_name:
             tool_choice = "required"
         elif self.tools:
@@ -215,11 +210,9 @@ class Agent:
             tool_choice=tool_choice,
         )
 
-    # Verifica se la risposta contiene la risposta finale (non contiene tool calls o tool result)
     def _is_final_response(self, event: Event) -> bool:
         """Check if this event contains a final response."""
         if self.output_tool_name:
-            # For structured output: check if final_answer tool succeeded
             for item in event.content:
                 if (
                     isinstance(item, ToolResult)
@@ -231,14 +224,11 @@ class Agent:
 
         has_tool_calls = any(isinstance(c, ToolCall) for c in event.content)
         has_tool_results = any(isinstance(c, ToolResult) for c in event.content)
-      
         return not has_tool_calls and not has_tool_results
 
-    # Itera il contenuto degli eventi per trovare l'assistant message
     def _extract_final_result(self, event: Event) -> Any:
         """Extract the final result from an event."""
         if self.output_tool_name:
-            # Extract structured output from final_answer tool result
             for item in event.content:
                 if (
                     isinstance(item, ToolResult)
@@ -253,14 +243,10 @@ class Agent:
                 return item.content
         return None
 
-    # Gestisce la logica di valorizzazione della lista dei BaseTool da passare all'llm
     def _setup_tools(self, tools: List[BaseTool]) -> List[BaseTool]:
         """Prepare the tools list, including dynamic tools."""
         tools = list(tools)
 
-        # Se l'output_type è valorizzato (con Pydantic model) viene creato dinalicamente un final_answer_tool
-        # che riceve in input il Pydantic model 
-        # Questo nuovo tool viene aggiunto alla lista dei tool che vengono passati al modello
         if self.output_type is not None:
             output_schema = self.output_type.model_json_schema()
             output_schema.pop("title", None)
@@ -276,7 +262,6 @@ class Agent:
                 },
             )
 
-            # E' una closure (??)
             captured_type = self.output_type
 
             def _parse_output(output) -> str:
@@ -284,7 +269,6 @@ class Agent:
                     return captured_type.model_validate(output)
                 return output
 
-            # Ritorna lo stesso output strutturato che riceve 
             final_answer_tool = FunctionTool(
                 func=_parse_output,
                 name="final_answer",

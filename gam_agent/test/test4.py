@@ -53,7 +53,7 @@ async def main():
 
     print("/////////////////////////////////////////////////////////////////")
 
-    // Ora creo i tool da tavily 
+    # Ora creo i tool da tavily 
     from gam_agent.tools.mcp import load_mcp_tools
     tavily_connection = {
         "command": "npx",
