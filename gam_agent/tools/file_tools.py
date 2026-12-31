@@ -191,8 +191,9 @@ def _analyze_audio(file_path: str, query: str) -> str:
 
 
 def _analyze_pdf(file_path: str, query: str) -> str:
-#    import fitz  # PyMuPDF
-    import pymupdf
+    import fitz  # PyMuPDF
+
+    #    import pymupdf
     from openai import OpenAI
 
     doc = fitz.open(file_path)
